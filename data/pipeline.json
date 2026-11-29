@@ -1,0 +1,150 @@
+{
+  "built_on": "2026-11-28",
+  "companies_listed": 503,
+  "companies_kept": 477,
+  "trading_days": 1759,
+  "gaps_filled": 148,
+  "clipped": {
+    "ann_return": 10,
+    "ann_vol": 10,
+    "return_per_risk": 10,
+    "beta": 10,
+    "market_corr": 10,
+    "skew": 10,
+    "kurtosis": 10,
+    "max_drawdown": 10,
+    "log_volume": 10
+  },
+  "dropped": [
+    {
+      "ticker": "ABNB",
+      "name": "Airbnb",
+      "days with a price": 1270
+    },
+    {
+      "ticker": "APP",
+      "name": "AppLovin",
+      "days with a price": 1185
+    },
+    {
+      "ticker": "CARR",
+      "name": "Carrier Global",
+      "days with a price": 1455
+    },
+    {
+      "ticker": "COIN",
+      "name": "Coinbase",
+      "days with a price": 1186
+    },
+    {
+      "ticker": "CEG",
+      "name": "Constellation Energy",
+      "days with a price": 992
+    },
+    {
+      "ticker": "CRWD",
+      "name": "CrowdStrike",
+      "days with a price": 1649
+    },
+    {
+      "ticker": "DDOG",
+      "name": "Datadog",
+      "days with a price": 1580
+    },
+    {
+      "ticker": "DASH",
+      "name": "DoorDash",
+      "days with a price": 1271
+    },
+    {
+      "ticker": "DOW",
+      "name": "Dow Inc.",
+      "days with a price": 1707
+    },
+    {
+      "ticker": "EXE",
+      "name": "Expand Energy",
+      "days with a price": 1229
+    },
+    {
+      "ticker": "FDXF",
+      "name": "FedEx Freight",
+      "days with a price": 0
+    },
+    {
+      "ticker": "FOXA",
+      "name": "Fox Corporation (Class A)",
+      "days with a price": 1713
+    },
+    {
+      "ticker": "FOX",
+      "name": "Fox Corporation (Class B)",
+      "days with a price": 1712
+    },
+    {
+      "ticker": "GEHC",
+      "name": "GE HealthCare",
+      "days with a price": 763
+    },
+    {
+      "ticker": "GEV",
+      "name": "GE Vernova",
+      "days with a price": 443
+    },
+    {
+      "ticker": "HONA",
+      "name": "Honeywell Aerospace",
+      "days with a price": 0
+    },
+    {
+      "ticker": "OTIS",
+      "name": "Otis Worldwide",
+      "days with a price": 1455
+    },
+    {
+      "ticker": "PLTR",
+      "name": "Palantir Technologies",
+      "days with a price": 1320
+    },
+    {
+      "ticker": "Q",
+      "name": "Qnity Electronics",
+      "days with a price": 46
+    },
+    {
+      "ticker": "RDDT",
+      "name": "Reddit",
+      "days with a price": 447
+    },
+    {
+      "ticker": "HOOD",
+      "name": "Robinhood Markets",
+      "days with a price": 1112
+    },
+    {
+      "ticker": "SNDK",
+      "name": "Sandisk",
+      "days with a price": 222
+    },
+    {
+      "ticker": "SOLV",
+      "name": "Solventum",
+      "days with a price": 444
+    },
+    {
+      "ticker": "UBER",
+      "name": "Uber",
+      "days with a price": 1671
+    },
+    {
+      "ticker": "VLTO",
+      "name": "Veralto",
+      "days with a price": 563
+    },
+    {
+      "ticker": "VYLR",
+      "name": "Vylor",
+      "days with a price": 0
+    }
+  ]
+}

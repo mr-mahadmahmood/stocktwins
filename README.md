@@ -5,7 +5,7 @@ from 2019 to 2025 and checks whether the groups match official industry sectors.
 
 This project does not generate trading signals and is not financial advice.
 
-Live app: PASTE-YOUR-STREAMLIT-LINK-HERE
+Live app: https://stocktwins.streamlit.app
 
 ## Team
 | Member | Roll no. | Role | Part |

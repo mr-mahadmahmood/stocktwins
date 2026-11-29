@@ -45,7 +45,7 @@ Live app: https://stocktwins.streamlit.app
 ## Data
 Prices: Yahoo Finance via `yfinance`. Company and sector list: Wikipedia.
 
-## Limitations
+## Things to keep in mind
 - Results depend on the time window chosen.
 - Survivorship bias: today's S&P 500 list excludes companies that failed or left,
   and companies without enough history since 2019 are dropped.

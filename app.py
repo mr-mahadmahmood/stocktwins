@@ -1156,7 +1156,7 @@ MODEL_INFO = {
     "Gradient boosting (co-movement)": "Builds many small decision trees, each one fixing the mistakes of the last.",
     "k-NN (co-movement)": "Finds the companies whose daily ups and downs look most alike (cosine similarity) and lets them vote.",
     "k-NN (9 measures)": "Finds the companies with the most similar 9 behaviour measures and lets them vote.",
-    "Random forest (co-movement)": "300 decision trees on the co-movement numbers, each voting on the sector.",
+    "Random forest (co-movement)": "500 decision trees on the co-movement numbers, each voting on the sector (small sectors weighted up).",
     "k-means (co-movement)": "Unsupervised groups made from co-movement; each group is then named after its most common sector.",
     "Baseline": "Always guesses the biggest sector. A real model must beat this.",
 }
@@ -1512,8 +1512,8 @@ def lab_compare(features, moves):
     takeaway(f"**{winner['model']}** scores best, at **{winner['Accuracy']:.1%}** accuracy on unseen companies. "
              "Daily co-movement identifies a sector far better than the 9 summary measures do.")
     st.caption("Settings: k-NN with 5 neighbours and distance-weighted votes (cosine similarity for co-movement); "
-               "SVM with an RBF kernel; gradient boosting with 200 trees; k-means with 11 groups; "
-               "random forest with 300 trees.")
+               "SVM with a linear kernel; gradient boosting with 200 trees; k-means with 11 groups; "
+               "random forest with 500 trees, balanced across sectors.")
 
 
 def page_lab(df, features, returns, k):
@@ -1533,7 +1533,7 @@ def page_lab(df, features, returns, k):
 # ---------------------------------------------------------------- risk forecast (regression)
 PAST, FUTURE = ("2019-01-01", "2024-12-31"), ("2025-01-01", "2025-12-31")
 REG_INFO = {
-    "Linear regression": "Adds up the 8 measures, each with its own weight, to forecast 2025 risk.",
+    "Linear regression": "Adds up the 14 inputs (8 past measures + recent risk, beta and volume), each with its own weight, to forecast 2025 risk.",
     "Ridge regression": "Linear regression that keeps the weights small, to avoid overfitting.",
     "Random forest regressor": "300 decision trees; the forecast is their average.",
     "Naive guess (risk of the last 6 months)": "Simply guesses that 2025 risk equals the risk of the last 6 months of 2024 (the strongest simple guess).",

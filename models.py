@@ -105,7 +105,7 @@ def build_model(name, n_neighbors=5, weights="distance", n_clusters=11):
     if name == "Logistic regression (co-movement)":
         return make_pipeline(SectorProfile(), StandardScaler(), LogisticRegression(C=10, max_iter=5000))
     if name == "SVM (co-movement)":
-        return make_pipeline(SectorProfile(), StandardScaler(), SVC(C=3, random_state=42))
+        return make_pipeline(SectorProfile(), StandardScaler(), SVC(C=1, kernel="linear", random_state=42))
     if name == "Gradient boosting (co-movement)":
         return make_pipeline(SectorProfile(), HistGradientBoostingClassifier(
             max_iter=200, learning_rate=0.08, random_state=42))
@@ -118,7 +118,7 @@ def build_model(name, n_neighbors=5, weights="distance", n_clusters=11):
     if name == "k-means (co-movement)":
         return KMeansSectorClassifier(n_clusters=n_clusters)
     if name == "Random forest (co-movement)":
-        return make_pipeline(SectorProfile(), RandomForestClassifier(n_estimators=300, random_state=42))
+        return make_pipeline(SectorProfile(), RandomForestClassifier(n_estimators=500, class_weight="balanced", random_state=42))
     return DummyClassifier(strategy="most_frequent")
 
 

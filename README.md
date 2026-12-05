@@ -18,7 +18,7 @@ Live app: https://stocktwins.streamlit.app
 | Task | Models | Result (5-fold cross-validation) |
 |---|---|---|
 | Find groups of companies (unsupervised) | k-means on co-movement (market-adjusted daily returns, PCA to 10 patterns), hierarchical clustering, PCA | 11 groups · silhouette 0.25 · match with sectors ARI 0.36 · purity 61.8% (first try on the 9 risk measures: ARI 0.10) |
-| Predict a company's sector (classification) | logistic regression, SVM, k-NN, gradient boosting, random forest, k-means classifier | best: logistic regression 91.4% accuracy, F1 91.8% (SVM 85.7%, k-NN 81.8%, boosting 81.3%, random forest 78.8%, k-means 60.8%) |
+| Predict a company's sector (classification) | logistic regression, SVM, k-NN, gradient boosting, random forest, k-means classifier | best: logistic regression 91.4% accuracy, F1 91.8% (SVM 88.7%, k-NN 81.8%, boosting 81.3%, random forest 80.7%, k-means 60.8%) |
 | Forecast 2025 risk (regression) | linear regression, ridge, random forest regressor | linear regression R² 0.75, MSE 0.0039 (simple "last 6 months" guess: R² 0.58) |
 
 ## Dashboard pages
@@ -29,8 +29,8 @@ Live app: https://stocktwins.streamlit.app
 - Company explorer: nearest-neighbour "twins" and how a company compares
 - Crash test: February-March 2020
 - Model evaluation: elbow, silhouette, method comparison, stability
-- Model lab: predict a company's sector (logistic regression 91.4%, SVM 85.7%, k-NN 81.8%,
-  gradient boosting 81.3%, random forest 78.8%, k-means 60.8%), or assign a k-means group; precision, recall, F1, confusion matrix
+- Model lab: predict a company's sector (logistic regression 91.4%, SVM 88.7%, k-NN 81.8%,
+  gradient boosting 81.3%, random forest 80.7%, k-means 60.8%), or assign a k-means group; precision, recall, F1, confusion matrix
 - Risk forecast: linear regression forecasts each company's 2025 volatility from 2019-2024 behaviour and recent risk (R² 0.75, MSE 0.0039)
 - Data pipeline video: assets/pipeline.mp4
 

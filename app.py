@@ -21,8 +21,8 @@ from sklearn.metrics import (adjusted_rand_score, confusion_matrix, silhouette_s
 from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import StandardScaler
 
-from features import (FEATURES, MARKET, RETURN_FEATURES, clip_outliers, residual_returns,
-                      return_features)
+from features import (FEATURES, MARKET, RETURN_FEATURES, clip_outliers, comovement_space,
+                      recent_volatility, residual_returns, return_features)
 from models import (MODELS, REG_MODELS, build_model, build_regressor, cross_validate_model,
                     cross_validate_regression, per_sector, regression_scores, scores, uses_comovement)
 
@@ -39,7 +39,7 @@ TEAM = {
                        "Designed the full pipeline and the app's structure",
                        "Collected company list and sectors (Wikipedia) and daily prices (Yahoo Finance)",
                        "Cleaning: short histories, gaps, outliers; daily returns",
-                       "Accuracy testing: cross-validation and leakage check (87.8%)",
+                       "Accuracy testing: cross-validation and leakage check (91.4%)",
                        "Model evaluation, final integration and deployment"],
               "files": ["build_data.py", "app.py", "run_app.py"],
               "steps": [1, 2, 3, 10]},
@@ -356,45 +356,46 @@ def load_record():
 
 
 def kmeans_labels(X, k):
-    return KMeans(n_clusters=k, n_init=10, random_state=42).fit_predict(X)
+    return KMeans(n_clusters=k, n_init=30, random_state=42).fit_predict(X)
 
 
-def describe_group(z):
-    """A short readable name from a group's average standardised measures."""
+def describe_group(z, sectors):
+    """A short readable name: how bumpy the group is + its most common sector."""
     if z["ann_vol"] < -0.4:
         risk = "Calm"
     elif z["ann_vol"] > 0.4:
         risk = "Bumpy"
     else:
         risk = "Middle-risk"
-    traits = {
-        "ann_return": ("high return", "low return"),
-        "market_corr": ("follows the market", "goes its own way"),
-        "skew": ("sudden jumps up", "sudden drops"),
-        "log_volume": ("heavily traded", "lightly traded"),
-        "max_drawdown": ("shallow falls", "deep falls"),
-    }
-    strongest = max(traits, key=lambda t: abs(z[t]))
-    if abs(z[strongest]) < 0.25:
-        return f"{risk}, typical"
-    return f"{risk}, {traits[strongest][0 if z[strongest] > 0 else 1]}"
+    top = sectors.value_counts()
+    return f"{risk} · mostly {top.index[0]}"
 
 
 @st.cache_data
-def cluster_companies(features, k):
-    """Standardise, run k-means, number groups from calmest to bumpiest."""
-    X = StandardScaler().fit_transform(features[FEATURES])
-    raw = kmeans_labels(X, k)
-    z = pd.DataFrame(X, index=features.index, columns=FEATURES)
+def company_space(_returns, tickers, version):
+    """Co-movement space: market-adjusted daily moves, standardised, PCA to 10 patterns, length 1."""
+    space, share = comovement_space(_returns, list(tickers))
+    return space, share
+
+
+@st.cache_data
+def cluster_companies(features, _space, k, version):
+    """k-means on the co-movement space, groups numbered from calmest to bumpiest.
+
+    The sectors are never used to make the groups; they are only used afterwards to name them.
+    """
+    space = _space.loc[features.index]
+    raw = kmeans_labels(space.to_numpy(), k)
+    z = pd.DataFrame(StandardScaler().fit_transform(features[FEATURES]), index=features.index, columns=FEATURES)
     order = features.groupby(raw)["ann_vol"].mean().sort_values().index
     names = {
-        old: f"C{new + 1:02d} · {describe_group(z[raw == old].mean())}"
+        old: f"C{new + 1:02d} · {describe_group(z[raw == old].mean(), features.loc[raw == old, 'sector'])}"
         for new, old in enumerate(order)
     }
     df = features.copy()
     df["cluster"] = [names[i] for i in raw]
-    pca = PCA(n_components=3).fit(X)
-    df[["pca1", "pca2", "pca3"]] = pca.transform(X)
+    pca = PCA(n_components=3).fit(space)
+    df[["pca1", "pca2", "pca3"]] = pca.transform(space)
     return df, z, pca.explained_variance_ratio_, pca.components_
 
 
@@ -409,9 +410,10 @@ def scan_k(X):
 
 
 @st.cache_data
-def compare_methods(X, _returns, sectors, k, version):
+def compare_methods(X, z, _returns, sectors, k, version):
     returns = _returns
     km = kmeans_labels(X, k)
+    km9 = kmeans_labels(z, k)
     ward = AgglomerativeClustering(n_clusters=k, linkage="ward").fit_predict(X)
     corr = returns[sectors.index].corr().to_numpy()
     dist = np.sqrt(np.clip(0.5 * (1 - corr), 0, None))
@@ -420,8 +422,9 @@ def compare_methods(X, _returns, sectors, k, version):
     by_corr = fcluster(tree, t=k, criterion="maxclust")
     rows = []
     for name, labels, data, metric in [
-        ("k-means on 9 measures", km, X, "euclidean"),
-        ("Hierarchical (Ward) on 9 measures", ward, X, "euclidean"),
+        ("k-means on co-movement (used)", km, X, "euclidean"),
+        ("k-means on the 9 risk measures (first try)", km9, z, "euclidean"),
+        ("Hierarchical (Ward) on co-movement", ward, X, "euclidean"),
         ("Hierarchical on return correlation", by_corr, dist, "precomputed"),
     ]:
         rows.append({
@@ -440,9 +443,8 @@ def period_clusters(_returns, sectors, k, version):
     labels = {}
     for name, (start, end) in PERIODS.items():
         window = returns.loc[start:end, list(sectors.index) + [MARKET]]
-        measures = return_features(window).loc[sectors.index]
-        measures = clip_outliers(measures, RETURN_FEATURES)
-        labels[name] = kmeans_labels(StandardScaler().fit_transform(measures), k)
+        space, _ = comovement_space(window, list(sectors.index))
+        labels[name] = kmeans_labels(space.to_numpy(), k)
     return pd.DataFrame(labels, index=sectors.index)
 
 
@@ -562,9 +564,9 @@ def growth_of_100(returns, columns, start=None, end=None):
 
 
 # ---------------------------------------------------------------- pages
-def page_overview(df, z, returns, k):
+def page_overview(df, z, returns, k, space):
     ari = adjusted_rand_score(df["sector"], df["cluster"])
-    sil = silhouette_score(z, df["cluster"])
+    sil = silhouette_score(space.loc[df.index], df["cluster"])
     name = "Logistic regression (co-movement)"
     best = scores(df["sector"], run_evaluation(name, 5, "distance", 11, comovement(returns, tuple(df.index), DATA_VERSION),
                                                df["sector"], DATA_VERSION)[0])["Accuracy"]
@@ -574,7 +576,7 @@ def page_overview(df, z, returns, k):
       <span class="eyebrow"><span class="dot"></span>Intro to Data Science · Unsupervised learning project</span>
       <div class="hero-title">Which companies<br>behave like each other?</div>
       <div class="hero-sub">{len(df)} S&amp;P 500 companies are grouped by <b>how their share prices behaved</b>
-      from 2019 to 2025, without telling the computer their industry. Then we test whether the groups match
+      from 2019 to 2025 (which companies move together), without telling the computer their industry. Then we test whether the groups match
       official sectors, and how well a model can name a company's sector from how its price moves.</div>
       <div class="pills"><span>📈 Yahoo Finance prices</span><span>🌐 Wikipedia sectors</span>
       <span>🧮 9 behaviour measures</span><span>🔵 k-means · PCA · k-NN · logistic regression · SVM</span><span>📈 linear regression forecast</span><span>🧪 5-fold cross-validation</span></div>
@@ -589,10 +591,11 @@ def page_overview(df, z, returns, k):
     section("Who did what")
     team_layout()
 
-    match = "weak" if ari < 0.25 else "moderate" if ari < 0.6 else "strong"
+    match = "weak" if ari < 0.2 else "moderate" if ari < 0.6 else "strong"
     overlap = "overlap a lot" if sil < 0.25 else "are fairly distinct" if sil < 0.5 else "are well separated"
-    takeaway(f"**Main finding:** the match between behaviour groups and sectors is "
-             f"**{match}** (ARI {ari:.2f}), and the groups {overlap}.")
+    takeaway(f"**Main finding:** grouping companies by how they move together (without seeing sectors) "
+             f"matches the official sectors **{match}ly** (ARI {ari:.2f}), and the groups {overlap}. "
+             f"Our first try, grouping by the 9 risk measures, only reached ARI 0.10.")
 
     section(f"The {k} behaviour groups")
     colour = colours(df["cluster"].unique())
@@ -796,8 +799,12 @@ def page_pipeline(df, z, returns, record, k):
     show(fig, 380)
 
     st.markdown("#### Step 6 - Put it in the nearest group")
-    centres = z.groupby(df["cluster"]).mean()
-    distance = np.sqrt(((centres - z.loc[ticker]) ** 2).sum(axis=1)).sort_values()
+    st.write("Groups are made from each company's **co-movement**: its daily moves with the market removed, "
+             "squeezed into 10 patterns by PCA. Companies that move together end up in the same group. "
+             "The sectors are never shown to k-means.")
+    space = company_space(returns, tuple(df.index), DATA_VERSION)[0].loc[df.index]
+    centres = space.groupby(df["cluster"]).mean()
+    distance = np.sqrt(((centres - space.loc[ticker]) ** 2).sum(axis=1)).sort_values()
     fig = px.bar(x=distance.values, y=distance.index, orientation="h",
                  title="Distance to each group's centre (shortest wins)")
     fig.update_layout(xaxis_title="", yaxis_title="", yaxis_autorange="reversed")
@@ -878,7 +885,7 @@ def page_explore(df, z, returns):
 
 
 def page_clusters(df, z, share, components):
-    page_header("🧬", "Cluster map and profiles", "k-means groups drawn with PCA, and what makes each group different.", owner="abdullah")
+    page_header("🧬", "Cluster map and profiles", "k-means groups (made from co-movement) drawn with PCA, and what makes each group different.", owner="abdullah")
     colour = colours(df["cluster"].unique())
     left, middle, right = st.columns([1, 1, 2])
     view = left.radio("View", ["2D", "3D"], horizontal=True)
@@ -909,8 +916,8 @@ def page_clusters(df, z, share, components):
                 marker=dict(size=9, symbol="diamond", color="#ffffff")))
         show(fig, 650, note="Same map in 3D. Drag to turn it.")
         kept = share[:3].sum()
-    st.caption(f"PCA squeezes nine measures into {view[0]} axes, keeping {kept:.0%} of the variation. "
-               "Closer dots behave more alike.")
+    st.caption(f"PCA squeezes the 10 co-movement patterns into {view[0]} axes, keeping {kept:.0%} of their variation. "
+               "Closer dots move more alike.")
 
     section("What makes each group different")
     means = z.groupby(df["cluster"]).mean().rename(columns=LABEL)
@@ -936,10 +943,8 @@ def page_clusters(df, z, share, components):
         dimensions=[dict(label=LABEL[c].split(" (")[0], values=df[c]) for c in columns]))
     st.markdown("**Every company as a line across six measures** (colour = group)")
     show(fig, 500, note="Each line is a company. Colour = its group.", l=70, r=70, t=70, b=30)
-    with st.expander("How much each measure contributes to each axis"):
-        loadings = pd.DataFrame(components.T, index=[LABEL[f] for f in FEATURES],
-                                columns=["Axis 1", "Axis 2", "Axis 3"])
-        st.dataframe(loadings.round(2), width="stretch")
+    with st.expander("Which sectors are inside each group"):
+        st.dataframe(pd.crosstab(df["cluster"], df["sector"]), width="stretch")
 
     sizes = df["cluster"].value_counts().sort_index()
     a, b = st.columns(2)
@@ -1077,13 +1082,14 @@ def page_crash(df, returns):
                "It does not test prediction.")
 
 
-def page_evaluation(df, z, returns, k):
+def page_evaluation(df, z, returns, k, space):
     page_header("📐", "Model evaluation", "How good are the groups? Elbow, silhouette, method comparison and stability.", owner="mahad")
     sections = ["Choosing k", "Compare methods", "Match with sectors", "Stability over time"]
     view = st.segmented_control("Section", sections, default=sections[0], key="eval_view",
                                 label_visibility="collapsed") or sections[0]
     if view == sections[0]:
-        scan = scan_k(z.to_numpy())
+        space = space.loc[df.index]
+        scan = scan_k(space.to_numpy())
         best = int(scan.loc[scan["silhouette"].idxmax(), "k"])
         a, b = st.columns(2)
         for column, y, title in [(a, "inertia", "Elbow plot"), (b, "silhouette", "Silhouette score")]:
@@ -1093,20 +1099,21 @@ def page_evaluation(df, z, returns, k):
                 show(fig)
         takeaway(f"Silhouette is highest at **k = {best}**. You are using k = {k}. More groups give "
                  "more detail but less clean separation.")
-        values = pd.DataFrame({"group": df["cluster"].str[:3], "silhouette": silhouette_samples(z, df["cluster"])})
+        values = pd.DataFrame({"group": df["cluster"].str[:3], "silhouette": silhouette_samples(space, df["cluster"])})
         values = values.sort_values(["group", "silhouette"]).reset_index(drop=True)
         fig = px.bar(values, x=values.index, y="silhouette", color="group",
                      title="Silhouette of every company (below 0 = may sit in the wrong group)")
         fig.update_layout(bargap=0, xaxis_title="companies", yaxis_title="")
         show(fig, 380)
     if view == sections[1]:
-        result = compare_methods(z.to_numpy(), returns, df["sector"], k, DATA_VERSION)
+        result = compare_methods(space.loc[df.index].to_numpy(), z.to_numpy(), returns, df["sector"], k, DATA_VERSION)
         fig = px.bar(result, x="method", y="match with sectors (ARI)", title="Match with official sectors")
         fig.update_layout(xaxis_title="")
         show(fig, 360)
         st.dataframe(result.round(3), width="stretch", hide_index=True)
-        st.caption("The correlation method uses a different distance, so compare its silhouette with care.")
-        averages = z.groupby(df["sector"]).mean()
+        st.caption("Each silhouette is measured in its own space, so compare silhouettes with care. "
+                   "The big jump in ARI shows why we group by co-movement instead of the 9 risk measures.")
+        averages = space.loc[df.index].groupby(df["sector"]).mean()
         tree = ff.create_dendrogram(averages.to_numpy(), labels=list(averages.index), orientation="left",
                                     linkagefun=lambda d: linkage(d, method="ward"))
         tree.update_layout(title="Which sectors behave most alike (dendrogram)", width=None)
@@ -1122,7 +1129,7 @@ def page_evaluation(df, z, returns, k):
         with st.expander(f"Misfits: {len(misfits)} companies outside their sector's usual group"):
             st.dataframe(misfits[["name", "sector", "cluster"]].sort_values("sector"), width="stretch")
     if view == sections[3]:
-        st.write("Groups are rebuilt separately for each period, using the 8 price-based measures.")
+        st.write("Groups are rebuilt separately for each period, using each period's co-movement.")
         periods = period_clusters(returns, df["sector"], k, DATA_VERSION)
         names = list(periods.columns)
         agreement = pd.DataFrame(
@@ -1149,14 +1156,14 @@ MODEL_INFO = {
     "Gradient boosting (co-movement)": "Builds many small decision trees, each one fixing the mistakes of the last.",
     "k-NN (co-movement)": "Finds the companies whose daily ups and downs look most alike (cosine similarity) and lets them vote.",
     "k-NN (9 measures)": "Finds the companies with the most similar 9 behaviour measures and lets them vote.",
-    "Random forest (9 measures)": "300 decision trees on the 9 behaviour measures, each voting on the sector.",
-    "k-means (9 measures)": "Unsupervised groups; each group is then named after its most common sector.",
+    "Random forest (co-movement)": "300 decision trees on the co-movement numbers, each voting on the sector.",
+    "k-means (co-movement)": "Unsupervised groups made from co-movement; each group is then named after its most common sector.",
     "Baseline": "Always guesses the biggest sector. A real model must beat this.",
 }
 SHORT = {"Logistic regression (co-movement)": "Logistic regression", "SVM (co-movement)": "SVM",
          "Gradient boosting (co-movement)": "Gradient boosting", "k-NN (co-movement)": "k-NN (co-movement)",
-         "k-NN (9 measures)": "k-NN (9 measures)", "Random forest (9 measures)": "Random forest",
-         "k-means (9 measures)": "k-means", "Baseline": "Baseline"}
+         "k-NN (9 measures)": "k-NN (9 measures)", "Random forest (co-movement)": "Random forest",
+         "k-means (co-movement)": "k-means", "Baseline": "Baseline"}
 
 
 @st.cache_data
@@ -1236,7 +1243,7 @@ PREDICT_MODELS = {
     "Logistic regression · sector from co-movement (best)": "Logistic regression (co-movement)",
     "k-NN · sector from co-movement": "k-NN (co-movement)",
     "k-NN · sector from the 9 measures": "k-NN (9 measures)",
-    "k-means · behaviour group": "k-means (9 measures)",
+    "k-means · group from co-movement": "k-means (co-movement)",
 }
 
 
@@ -1275,9 +1282,31 @@ def lab_predict(df, features, moves, returns, k):
         return
 
     st.caption("When you test an existing company, it is left out of the training data, "
-               "so the model cannot simply look up the answer." if name != "k-means (9 measures)" else
+               "so the model cannot simply look up the answer." if name != "k-means (co-movement)" else
                "k-means groups every company, including this one.")
     scaler, kmeans, pca = fitted_kmeans(features, k)
+
+    if name == "k-means (co-movement)":
+        space = company_space(returns, tuple(features.index), DATA_VERSION)[0].loc[df.index]
+        group = df.loc[ticker, "cluster"]
+        centres = space.groupby(df["cluster"]).mean()
+        distance = np.sqrt(((centres - space.loc[ticker]) ** 2).sum(axis=1)).sort_values()
+        members = df[df["cluster"] == group]
+        top = members["sector"].value_counts()
+        detail = (f"Closest group centre, at distance {distance.iloc[0]:.2f}.<br>"
+                  f"{len(members)} companies in this group, mostly {html.escape(top.index[0])} ({top.iloc[0]}). "
+                  f"This company's real sector: {html.escape(df.loc[ticker, 'sector'])}.")
+        left, right = st.columns([2, 3])
+        with left:
+            result_card("k-means assigned group", group, detail)
+            fig = px.bar(x=distance.values, y=distance.index, orientation="h",
+                         title="Distance to each group centre (shortest wins)")
+            fig.update_traces(marker_color=["#e0455e"] + ["#5a1a28"] * (len(distance) - 1))
+            fig.update_layout(xaxis_title="", yaxis_title="", yaxis_autorange="reversed")
+            show(fig, 90 + 34 * k)
+        with right:
+            show(px.pie(names=top.index, values=top.values, hole=0.55, title=f"Sectors inside {group}"), 420)
+        return
 
     if uses_comovement(name):
         train = moves.drop(index=ticker)
@@ -1340,25 +1369,6 @@ def lab_predict(df, features, moves, returns, k):
         st.dataframe(neighbours[["name", "sector"]], width="stretch")
         return
 
-    names = dict(zip(kmeans.labels_, cluster_companies(features, k)[0]["cluster"]))
-    point = scaler.transform(pd.DataFrame([values])[FEATURES])
-    group = names[int(kmeans.predict(point)[0])]
-    distance = pd.Series(kmeans.transform(point)[0], index=[names[i] for i in range(k)]).sort_values()
-    members = features[[names[i] == group for i in kmeans.labels_]]
-    top = members["sector"].value_counts()
-    detail = (f"Closest group centre, at distance {distance.iloc[0]:.2f}.<br>"
-              f"{len(members)} companies in this group, mostly {html.escape(top.index[0])} ({top.iloc[0]}).")
-    left, right = st.columns([2, 3])
-    with left:
-        result_card("k-means assigned group", group, detail)
-        fig = px.bar(x=distance.values, y=distance.index, orientation="h",
-                     title="Distance to each group centre (shortest wins)")
-        fig.update_traces(marker_color=["#e0455e"] + ["#5a1a28"] * (len(distance) - 1))
-        fig.update_layout(xaxis_title="", yaxis_title="", yaxis_autorange="reversed")
-        show(fig, 380)
-    with right:
-        show(lab_map(features, scaler, pca, values), 560)
-    show(px.pie(names=top.index, values=top.values, hole=0.55, title=f"Sectors inside {group}"), 400)
 
 
 def lab_accuracy(features, moves):
@@ -1526,16 +1536,24 @@ REG_INFO = {
     "Linear regression": "Adds up the 8 measures, each with its own weight, to forecast 2025 risk.",
     "Ridge regression": "Linear regression that keeps the weights small, to avoid overfitting.",
     "Random forest regressor": "300 decision trees; the forecast is their average.",
-    "Naive guess (same risk as before)": "Simply guesses that 2025 risk equals 2019-2024 risk.",
+    "Naive guess (risk of the last 6 months)": "Simply guesses that 2025 risk equals the risk of the last 6 months of 2024 (the strongest simple guess).",
     "Baseline (average risk)": "Guesses the average risk for every company. A real model must beat this.",
 }
 
 
 @st.cache_data
-def risk_data(_returns, tickers, version):
+def risk_data(_returns, _features, tickers, version):
     """Behaviour from 2019-2024 (inputs) and the real risk in 2025 (answer to predict)."""
     past = _returns.loc[PAST[0]:PAST[1], list(tickers) + [MARKET]]
-    X = clip_outliers(return_features(past), RETURN_FEATURES)[RETURN_FEATURES]
+    X = return_features(past)[RETURN_FEATURES]
+    market = _returns.loc["2024-01-01":"2024-12-31", MARKET]
+    X["vol_2023"] = recent_volatility(_returns, tickers, "2023-01-01", "2023-12-31")
+    X["vol_2024"] = recent_volatility(_returns, tickers, "2024-01-01", "2024-12-31")       # last year's risk
+    X["vol_last_3m"] = recent_volatility(_returns, tickers, "2024-10-01", "2024-12-31")
+    X["beta_2024"] = _returns.loc["2024-01-01":"2024-12-31", list(tickers)].apply(lambda s: s.cov(market)) / market.var()
+    X["log_volume"] = _features.loc[list(tickers), "log_volume"]
+    X["vol_last_6m"] = recent_volatility(_returns, tickers, "2024-07-01", "2024-12-31")    # most recent risk (keep last)
+    X = clip_outliers(X, list(X.columns))
     y = (_returns.loc[FUTURE[0]:FUTURE[1], list(tickers)].std() * np.sqrt(252)).rename("risk_2025")
     return X, y
 
@@ -1548,9 +1566,10 @@ def run_regression(name, _X, y, version):
 def page_forecast(df, returns):
     page_header("📈", "Risk forecast (regression)",
                 "Can a company's past behaviour forecast how risky it will be next year?", owner="shaheer")
-    X, y = risk_data(returns, tuple(df.index), DATA_VERSION)
+    X, y = risk_data(returns, df, tuple(df.index), DATA_VERSION)
     days = len(returns.loc[FUTURE[0]:FUTURE[1]])
-    st.write(f"**Inputs:** 8 behaviour measures from **2019-2024**. **Answer to predict:** each company's real "
+    st.write(f"**Inputs:** 8 behaviour measures from **2019-2024**, plus recent risk (volatility in **2023**, **2024**, and the **last 6 and 3 months of 2024**), "
+             f"**beta in 2024** and **trading volume**. **Answer to predict:** each company's real "
              f"volatility in **2025** ({days} trading days the model never sees while learning). "
              "Each company is predicted by a model trained on the other companies (5-fold cross-validation).")
     name = st.selectbox("Model", REG_MODELS)
@@ -1563,7 +1582,7 @@ def page_forecast(df, returns):
         ("MSE", f"{result['MSE']:.4f}", "average squared error (lower = better)"),
         ("RMSE", f"{result['RMSE']:.1%}", "typical error in volatility points"),
         ("MAE", f"{result['MAE']:.1%}", "average size of the error"),
-        ("Beats 'same as before'?", "Yes" if result["R²"] > naive["R²"] else "No",
+        ("Beats the simple guess?", "Yes" if result["R²"] > naive["R²"] else "No",
          f"naive guess R² = {naive['R²']:.2f}"),
     ])
 
@@ -1606,13 +1625,15 @@ def page_forecast(df, returns):
 
     if name in ("Linear regression", "Ridge regression"):
         model = build_regressor(name).fit(X, y)
-        weights = pd.Series(model[-1].coef_, index=[LABEL[c] for c in RETURN_FEATURES]).sort_values()
+        names = [LABEL[c] for c in RETURN_FEATURES] + ["Volatility in 2023", "Volatility in 2024", "Volatility, last 3 months of 2024",
+                                                         "Beta in 2024", "Trading volume (log)", "Volatility, last 6 months of 2024"]
+        weights = pd.Series(model[-1].coef_, index=names).sort_values()
         fig = px.bar(x=weights.values, y=weights.index, orientation="h", text_auto=".3f",
                      title="What the model learned: weight of each measure")
         fig.update_traces(marker_color=["#e0455e" if v > 0 else "#7fb6ff" for v in weights.values])
         fig.update_layout(xaxis_title="effect on 2025 risk (per 1 standard deviation)", yaxis_title="")
         show(fig, 420)
-        st.caption("Formula: risk 2025 = b₀ + b₁ × measure₁ + b₂ × measure₂ + … + b₈ × measure₈ "
+        st.caption("Formula: risk 2025 = b₀ + b₁ × measure₁ + b₂ × measure₂ + … + b₁₄ × measure₁₄ "
                    "(measures standardised first).")
 
     section("Check one company")
@@ -1682,14 +1703,15 @@ PAGES = {"🏠  Overview": "Overview", "⚙️  Data pipeline": "Data pipeline",
          "📈  Risk forecast": "Risk forecast", "👥  Team": "Team"}
 page = PAGES[st.sidebar.radio("Go to", list(PAGES), label_visibility="collapsed")]
 st.sidebar.divider()
-k = st.sidebar.slider("Number of groups (k)", 2, 12, 6)
+k = st.sidebar.slider("Number of groups (k)", 2, 15, 11)
 st.sidebar.caption("Groups are numbered from calmest (C01) to bumpiest.")
 st.sidebar.caption("Data analysis only. Not a trading signal or financial advice.")
 
-df, z, share, components = cluster_companies(features, k)
+space = company_space(returns, tuple(features.index), DATA_VERSION)[0]
+df, z, share, components = cluster_companies(features, space, k, DATA_VERSION)
 
 if page == "Overview":
-    page_overview(df, z, returns, k)
+    page_overview(df, z, returns, k, space)
 elif page == "Data pipeline":
     page_pipeline(df, z, returns, load_record(), k)
 elif page == "Explore data":
@@ -1701,7 +1723,7 @@ elif page == "Company explorer":
 elif page == "Crash test":
     page_crash(df, returns)
 elif page == "Model evaluation":
-    page_evaluation(df, z, returns, k)
+    page_evaluation(df, z, returns, k, space)
 elif page == "Model lab":
     page_lab(df, features, returns, k)
 elif page == "Risk forecast":

@@ -11,14 +11,15 @@ from sklearn.metrics import (accuracy_score, balanced_accuracy_score, classifica
 from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler, normalize
+from sklearn.decomposition import PCA
 from sklearn.svm import SVC
 
 # Models marked "co-movement" read each company's daily (market-adjusted) returns.
 # The others read the 9 behaviour measures.
 MODELS = ["Logistic regression (co-movement)", "SVM (co-movement)", "k-NN (co-movement)",
-          "Gradient boosting (co-movement)", "k-NN (9 measures)", "Random forest (9 measures)",
-          "k-means (9 measures)", "Baseline"]
+          "Gradient boosting (co-movement)", "k-NN (9 measures)", "Random forest (co-movement)",
+          "k-means (co-movement)", "Baseline"]
 
 
 def uses_comovement(name):
@@ -64,33 +65,45 @@ class SectorProfile(BaseEstimator, TransformerMixin):
 
 
 class KMeansSectorClassifier(BaseEstimator, ClassifierMixin):
-    """k-means turned into a classifier.
+    """k-means turned into a classifier, on co-movement.
 
-    k-means itself never sees the sectors. After grouping the training companies,
-    each group is labelled with its most common sector, and a new company gets the
-    label of the group it falls into.
+    Each company's market-adjusted daily moves are standardised, squeezed to 10
+    patterns with PCA and scaled to length 1, then grouped by k-means. k-means itself
+    never sees the sectors. After grouping the training companies, each group is
+    labelled with its most common sector, and a new company gets the label of the
+    group it falls into. PCA and k-means are fitted on training companies only.
     """
 
     def __init__(self, n_clusters=11):
         self.n_clusters = n_clusters
 
+    @staticmethod
+    def _rows(X):
+        X = np.asarray(X, dtype=float)
+        X = X - X.mean(axis=1, keepdims=True)
+        return X / X.std(axis=1, keepdims=True)
+
     def fit(self, X, y):
         y = np.asarray(y)
-        self.scaler_ = StandardScaler().fit(X)
-        self.kmeans_ = KMeans(n_clusters=self.n_clusters, n_init=10, random_state=42)
-        self.kmeans_.fit(self.scaler_.transform(X))
+        rows = self._rows(X)
+        self.pca_ = PCA(n_components=10, random_state=42).fit(rows)
+        self.kmeans_ = KMeans(n_clusters=self.n_clusters, n_init=30, random_state=42)
+        self.kmeans_.fit(normalize(self.pca_.transform(rows)))
         self.classes_ = np.unique(y)
         self.sector_of_ = pd.Series(y).groupby(self.kmeans_.labels_).agg(lambda s: s.mode()[0]).to_dict()
         return self
 
+    def transform(self, X):
+        return normalize(self.pca_.transform(self._rows(X)))
+
     def predict(self, X):
-        groups = self.kmeans_.predict(self.scaler_.transform(X))
+        groups = self.kmeans_.predict(self.transform(X))
         return np.array([self.sector_of_[g] for g in groups])
 
 
 def build_model(name, n_neighbors=5, weights="distance", n_clusters=11):
     if name == "Logistic regression (co-movement)":
-        return make_pipeline(SectorProfile(), StandardScaler(), LogisticRegression(max_iter=3000))
+        return make_pipeline(SectorProfile(), StandardScaler(), LogisticRegression(C=10, max_iter=5000))
     if name == "SVM (co-movement)":
         return make_pipeline(SectorProfile(), StandardScaler(), SVC(C=3, random_state=42))
     if name == "Gradient boosting (co-movement)":
@@ -102,10 +115,10 @@ def build_model(name, n_neighbors=5, weights="distance", n_clusters=11):
     if name == "k-NN (9 measures)":
         return make_pipeline(StandardScaler(),
                              KNeighborsClassifier(n_neighbors=n_neighbors, weights=weights))
-    if name == "k-means (9 measures)":
+    if name == "k-means (co-movement)":
         return KMeansSectorClassifier(n_clusters=n_clusters)
-    if name == "Random forest (9 measures)":
-        return RandomForestClassifier(n_estimators=300, random_state=42)
+    if name == "Random forest (co-movement)":
+        return make_pipeline(SectorProfile(), RandomForestClassifier(n_estimators=300, random_state=42))
     return DummyClassifier(strategy="most_frequent")
 
 
@@ -152,7 +165,7 @@ def per_sector(y, predictions):
 
 # ---------------------------------------------------------------- regression: forecast 2025 risk
 REG_MODELS = ["Linear regression", "Ridge regression", "Random forest regressor",
-              "Naive guess (same risk as before)", "Baseline (average risk)"]
+              "Naive guess (risk of the last 6 months)", "Baseline (average risk)"]
 
 
 def build_regressor(name):
@@ -169,7 +182,7 @@ def cross_validate_regression(name, X, y, folds=5):
     """5-fold cross-validation over companies. X holds 2019-2024 behaviour, y the real 2025 risk."""
     X, y = np.asarray(X, dtype=float), np.asarray(y, dtype=float)
     if name.startswith("Naive"):
-        return X[:, 1].copy(), r2_score(y, X[:, 1])        # column 1 is past volatility
+        return X[:, -1].copy(), r2_score(y, X[:, -1])      # last column = volatility of the last 6 months
     predictions = np.empty(len(y))
     for train, test in KFold(n_splits=folds, shuffle=True, random_state=42).split(X):
         if name.startswith("Baseline"):

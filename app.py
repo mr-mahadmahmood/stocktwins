@@ -591,11 +591,12 @@ def page_overview(df, z, returns, k, space):
     section("Who did what")
     team_layout()
 
+    first_try = adjusted_rand_score(df["sector"], kmeans_labels(z.to_numpy(), k))   # same k, 9 measures
     match = "weak" if ari < 0.2 else "moderate" if ari < 0.6 else "strong"
     overlap = "overlap a lot" if sil < 0.25 else "are fairly distinct" if sil < 0.5 else "are well separated"
     takeaway(f"**Main finding:** grouping companies by how they move together (without seeing sectors) "
              f"matches the official sectors **{match}ly** (ARI {ari:.2f}), and the groups {overlap}. "
-             f"Our first try, grouping by the 9 risk measures, only reached ARI 0.10.")
+             f"Our first try, grouping by the 9 risk measures, only reached ARI {first_try:.2f}.")
 
     section(f"The {k} behaviour groups")
     colour = colours(df["cluster"].unique())
@@ -659,7 +660,7 @@ def flow_chart(record, df):
     kept = len(df)
     groups = df["cluster"].value_counts().sort_index()
     labels = ["Wikipedia", "Yahoo Finance", f"{listed} companies", f"{kept} cleaned",
-              f"{listed - kept} removed", "9 measures"] + [f"{g[:3]} ({n})" for g, n in groups.items()]
+              f"{listed - kept} removed", "co-movement"] + [f"{g[:3]} ({n})" for g, n in groups.items()]
     links = [(0, 2, listed / 2), (1, 2, listed / 2), (2, 3, kept),
              (2, 4, max(listed - kept, 0.1)), (3, 5, kept)]
     links += [(5, 6 + i, n) for i, n in enumerate(groups)]
@@ -675,15 +676,16 @@ def flow_chart(record, df):
 def page_pipeline(df, z, returns, record, k):
     page_header("⚙️", "Data pipeline: what happens in the backend", "Every number in this app comes from these steps. The labels show which Python file does the work.", owner="mahad")
     if os.path.exists("assets/pipeline.mp4"):
-        section("Watch: the whole pipeline in 1 minute 🔊")
+        section("Watch: the whole pipeline in under 2 minutes 🔊")
         left, right = st.columns([3, 1])
         with left:
             st.video("assets/pipeline.mp4")
         with right:
             st.markdown("**In the video**")
-            for i, step in enumerate(["Collect the data", "Clean the data", "Prices → daily returns",
-                                      "Nine behaviour measures", "k-means groups", "Co-movement",
-                                      "The models name the sector", "Honest testing",
+            for i, step in enumerate(["Collect the data", "Clean the data", "Prices become daily returns",
+                                      "Nine behaviour measures", "Standardise: one shared scale",
+                                      "k-means: who moves together?", "Co-movement: which sector?",
+                                      "The models name the sector", "Honest testing: cross-validation",
                                       "Forecasting 2025 risk", "The 11 methods we used"]):
                 st.markdown(f"`{i + 1:02d}` {step}")
             st.caption("Narrated, with captions. Made from this project's real data and results.")
@@ -707,7 +709,7 @@ def page_pipeline(df, z, returns, record, k):
         ("Returns", "Turn each day's price into a % change", "build_data.py"),
         ("Measures", "Squeeze ~1,750 days into 9 numbers per company", "features.py"),
         ("Standardise", "Put every measure on the same scale", "app.py"),
-        ("Model", "k-means groups; k-NN, SVM and logistic regression name the sector", "app.py / models.py"),
+        ("Model", "k-means groups (co-movement); k-NN, SVM and logistic regression name the sector", "app.py / models.py"),
         ("Forecast", "Linear regression forecasts each company's 2025 risk", "models.py"),
         ("Evaluate", "Silhouette, ARI, accuracy, precision, recall, F1", "app.py / models.py"),
     ]
@@ -829,7 +831,7 @@ def page_pipeline(df, z, returns, record, k):
         fig.update_layout(yaxis_title="", xaxis_title="")
         with column:
             show(fig, 440)
-    share = PCA().fit(z).explained_variance_ratio_
+    share = PCA().fit(space).explained_variance_ratio_      # the same space the cluster map is drawn from
     fig = go.Figure()
     axes = [f"Axis {i + 1}" for i in range(len(share))]
     fig.add_bar(x=axes, y=share, name="each axis", marker_color=MAROON)

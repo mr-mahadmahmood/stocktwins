@@ -17,7 +17,7 @@ Live app: https://stocktwins.streamlit.app
 ## Models
 | Task | Models | Result (5-fold cross-validation) |
 |---|---|---|
-| Find groups of companies (unsupervised) | k-means on co-movement (market-adjusted daily returns, PCA to 10 patterns), hierarchical clustering, PCA | 11 groups · silhouette 0.25 · match with sectors ARI 0.36 · purity 61.8% (first try on the 9 risk measures: ARI 0.10) |
+| Find groups of companies (unsupervised) | k-means on co-movement (market-adjusted daily returns, PCA to 10 patterns), hierarchical clustering, PCA | 11 groups · silhouette 0.25 · match with sectors ARI 0.36 · purity 61.8% (first try on the 9 risk measures, same k: ARI 0.08) |
 | Predict a company's sector (classification) | logistic regression, SVM, k-NN, gradient boosting, random forest, k-means classifier | best: logistic regression 91.4% accuracy, F1 91.8% (SVM 88.7%, k-NN 81.8%, boosting 81.3%, random forest 80.7%, k-means 60.8%) |
 | Forecast 2025 risk (regression) | linear regression, ridge, random forest regressor | linear regression R² 0.75, MSE 0.0039 (simple "last 6 months" guess: R² 0.58) |
 
